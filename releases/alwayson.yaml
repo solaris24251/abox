@@ -74,6 +74,10 @@ spec:
       serviceAccountName: alwayson
       securityContext:
         runAsNonRoot: true
+        # The distroless image sets USER nonroot:nonroot by name; the kubelet can
+        # check runAsNonRoot only against a numeric UID (distroless nonroot = 65532).
+        runAsUser: 65532
+        runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
