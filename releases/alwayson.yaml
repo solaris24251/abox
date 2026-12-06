@@ -1,0 +1,158 @@
+---
+# alwayson: watches Warning Events in namespace shop, turns them into issues,
+# keeps its memory in the x-ray tenant "alwayson" (releases/xray.yaml) and asks
+# Gemini to confirm severity and to reflect. Image built from
+# github.com/triageagent-dev/alwayson (Dockerfile, distroless, nonroot).
+# 0.1.0 = upstream main 62aaf8a03bf51bdeebd91e55744934779d35d4ca (upstream has no tags);
+# version and commit are stamped into the binary and the OCI labels.
+#
+# Secrets are not in this repository. `make seed` creates Secret alwayson/alwayson
+# from GEMINI_API_KEY and MCP_XRAY_TOKEN (the agent token of x-ray tenant
+# "alwayson", made through /mcp/admin after x-ray's first start). Until the Secret
+# exists the pod waits in CreateContainerConfigError.
+#
+# Cluster access: a Role in namespace shop that can only list and watch
+# events.k8s.io Events; alwayson has no write call to Kubernetes.
+#
+# UI and MCP through the gateway: http://alwayson.localtest.me/ (add the name to
+# /etc/hosts next to xray.localtest.me when the gateway is reached over a tunnel).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: alwayson
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: alwayson
+  namespace: alwayson
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: alwayson-events-read
+  namespace: shop
+rules:
+- apiGroups: ["events.k8s.io"]
+  resources: ["events"]
+  verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: alwayson-events-read
+  namespace: shop
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: alwayson-events-read
+subjects:
+- kind: ServiceAccount
+  name: alwayson
+  namespace: alwayson
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alwayson
+  namespace: alwayson
+  labels:
+    app.kubernetes.io/name: alwayson
+spec:
+  replicas: 1
+  # The issue store is in memory; two replicas would open every issue twice.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: alwayson
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: alwayson
+    spec:
+      serviceAccountName: alwayson
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: alwayson
+        image: ghcr.io/solaris24251/alwayson:0.1.0
+        args:
+        - --log-format=json
+        - --log-level=info
+        # In-cluster config (no kubeconfig); only the namespace the Role covers.
+        - --namespace=shop
+        - --gemini
+        - --mcp-listen=:8091
+        # Tenant route: only the shared maps and the tenant's own mem.alwayson are visible.
+        # The bearer token comes from MCP_XRAY_TOKEN.
+        - --mcp-server=xray=http://xray.xray.svc.cluster.local/mcp/t/alwayson
+        - --xray-memory-map=mem.alwayson
+        - --xray-map=shop-services
+        - --reflection-prompt-seed=/prompts/reflection-system-prompt.md
+        - --chat-prompt-seed=/prompts/chat-system-prompt.md
+        # Let reflection open/close/merge/update issues (validated, max 3 per pass, logged).
+        - --reflection-issue-actions
+        # Demo timing: a scheduled pass runs only when the check fires, so the check
+        # interval must be shorter than the pass interval (defaults 3h / 10m / 30m).
+        - --reflection-interval=10m
+        - --reflection-check-interval=1m
+        - --reflection-min-early-gap=5m
+        envFrom:
+        - secretRef:
+            name: alwayson
+        ports:
+        - name: http
+          containerPort: 8091
+        volumeMounts:
+        - name: prompts
+          mountPath: /prompts
+          readOnly: true
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+      volumes:
+      - name: prompts
+        configMap:
+          name: alwayson-prompts
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alwayson
+  namespace: alwayson
+spec:
+  selector:
+    app.kubernetes.io/name: alwayson
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: alwayson
+  namespace: alwayson
+spec:
+  parentRefs:
+  - name: agentgateway-external
+    namespace: agentgateway-system
+    sectionName: http
+  hostnames:
+  - alwayson.localtest.me
+  rules:
+  - backendRefs:
+    - name: alwayson
+      port: 80

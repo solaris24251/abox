@@ -8,3 +8,14 @@ resources:
   - kagent.yaml
   - ego.yaml
   - xray.yaml
+  - shop.yaml
+  - alwayson.yaml
+
+# alwayson's prompt seeds, copied from github.com/triageagent-dev/alwayson docs/.
+# alwayson stores them in x-ray memory on start (reflection: only if missing).
+configMapGenerator:
+  - name: alwayson-prompts
+    namespace: alwayson
+    files:
+      - alwayson-prompts/reflection-system-prompt.md
+      - alwayson-prompts/chat-system-prompt.md

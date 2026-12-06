@@ -158,4 +158,19 @@ elif ! have kagent kagent-openai; then
   log "         export OPENAI_API_KEY=... and run 'make seed' again"
 fi
 
+# alwayson (releases/alwayson.yaml): the Gemini key and the x-ray agent token of
+# tenant "alwayson". Replaced when both are set; without them the Deployment
+# waits for the Secret.
+if [ -n "${GEMINI_API_KEY:-}" ] && [ -n "${MCP_XRAY_TOKEN:-}" ]; then
+  ns alwayson
+  printf '%s' "$GEMINI_API_KEY" > "$tmp/gemini"
+  printf '%s' "$MCP_XRAY_TOKEN" > "$tmp/xray"
+  kubectl -n alwayson create secret generic alwayson \
+    --from-file=GEMINI_API_KEY="$tmp/gemini" --from-file=MCP_XRAY_TOKEN="$tmp/xray" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  log "alwayson secret set from GEMINI_API_KEY and MCP_XRAY_TOKEN"
+elif ! have alwayson alwayson; then
+  log "NOTE: alwayson secret not made; export GEMINI_API_KEY and MCP_XRAY_TOKEN and run 'make seed' again"
+fi
+
 log "done"

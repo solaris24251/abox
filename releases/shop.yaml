@@ -1,0 +1,276 @@
+---
+# Demo "shop" application that alwayson watches (namespace shop).
+# Containers do nothing (pause image). What matters is the metadata:
+#   labels       app.kubernetes.io/*                    standard Kubernetes recommended labels
+#   annotations  triageagent.dev/{tier,weight,domain,description,virtual-app-group}
+#                                                       keys the Triage agent reads (agent internal/annotationkeys)
+#   annotations  hc.growe.dev/{team,calls,symptoms}     catalog-only facts Triage gets elsewhere
+#                                                       (team from services.yaml, calls from eBPF topology)
+# The Deployment name is the service name: alwayson resolves a Pod event to its
+# Deployment by stripping the ReplicaSet and pod hashes, then matches the catalog
+# entry whose title equals that name.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+  labels:
+    app.kubernetes.io/part-of: shop
+  annotations:
+    triageagent.dev/tenant: shop
+    triageagent.dev/domain: commerce
+    triageagent.dev/description: Demo web shop for the alwayson service map
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop-frontend
+  namespace: shop
+  labels: &frontend-labels
+    app.kubernetes.io/name: shop-frontend
+    app.kubernetes.io/instance: shop-frontend
+    app.kubernetes.io/component: frontend
+    app.kubernetes.io/part-of: shop
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/managed-by: kubectl
+  annotations:
+    triageagent.dev/virtual-app-group: shop-frontend
+    triageagent.dev/tier: "2"
+    triageagent.dev/weight: "1"
+    triageagent.dev/domain: commerce
+    triageagent.dev/description: Web UI that customers use to browse and buy
+    hc.growe.dev/team: web
+    hc.growe.dev/calls: shop-api
+    hc.growe.dev/symptoms: blank pages, 5xx on /, slow page loads
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shop-frontend
+      app.kubernetes.io/instance: shop-frontend
+  template:
+    metadata:
+      labels: *frontend-labels
+    spec:
+      containers:
+        - name: frontend
+          image: registry.k8s.io/pause:3.10
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 16Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop-api
+  namespace: shop
+  labels: &api-labels
+    app.kubernetes.io/name: shop-api
+    app.kubernetes.io/instance: shop-api
+    app.kubernetes.io/component: api-server
+    app.kubernetes.io/part-of: shop
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/managed-by: kubectl
+  annotations:
+    triageagent.dev/virtual-app-group: shop-api
+    triageagent.dev/tier: "1"
+    triageagent.dev/weight: "3"
+    triageagent.dev/domain: commerce
+    triageagent.dev/description: Public HTTP API for catalog, cart and checkout
+    hc.growe.dev/team: platform
+    hc.growe.dev/calls: shop-backend,shop-redis
+    hc.growe.dev/symptoms: 5xx on /api, high latency, failed checkouts
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shop-api
+      app.kubernetes.io/instance: shop-api
+  template:
+    metadata:
+      labels: *api-labels
+    spec:
+      containers:
+        - name: api
+          image: registry.k8s.io/pause:3.10
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 16Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop-backend
+  namespace: shop
+  labels: &backend-labels
+    app.kubernetes.io/name: shop-backend
+    app.kubernetes.io/instance: shop-backend
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: shop
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/managed-by: kubectl
+  annotations:
+    triageagent.dev/virtual-app-group: shop-backend
+    triageagent.dev/tier: "1"
+    triageagent.dev/weight: "5"
+    triageagent.dev/domain: commerce
+    triageagent.dev/description: Order, payment and stock business logic
+    hc.growe.dev/team: platform
+    hc.growe.dev/calls: shop-postgres,shop-redis
+    hc.growe.dev/symptoms: orders stuck in pending, payment timeouts, stock drift
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shop-backend
+      app.kubernetes.io/instance: shop-backend
+  template:
+    metadata:
+      labels: *backend-labels
+    spec:
+      containers:
+        - name: backend
+          image: registry.k8s.io/pause:3.10
+          ports:
+            - name: grpc
+              containerPort: 9090
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 16Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop-postgres
+  namespace: shop
+  labels: &postgres-labels
+    app.kubernetes.io/name: shop-postgres
+    app.kubernetes.io/instance: shop-postgres
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: shop
+    app.kubernetes.io/version: "17"
+    app.kubernetes.io/managed-by: kubectl
+  annotations:
+    triageagent.dev/virtual-app-group: shop-postgres
+    triageagent.dev/tier: "0"
+    triageagent.dev/weight: "10"
+    triageagent.dev/domain: data
+    triageagent.dev/description: PostgreSQL with orders, customers and stock
+    hc.growe.dev/team: data
+    hc.growe.dev/calls: ""
+    hc.growe.dev/symptoms: connection refused, too many connections, slow queries, disk full
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shop-postgres
+      app.kubernetes.io/instance: shop-postgres
+  template:
+    metadata:
+      labels: *postgres-labels
+    spec:
+      containers:
+        - name: postgres
+          image: registry.k8s.io/pause:3.10
+          ports:
+            - name: postgres
+              containerPort: 5432
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 16Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop-redis
+  namespace: shop
+  labels: &redis-labels
+    app.kubernetes.io/name: shop-redis
+    app.kubernetes.io/instance: shop-redis
+    app.kubernetes.io/component: cache
+    app.kubernetes.io/part-of: shop
+    app.kubernetes.io/version: "7.4"
+    app.kubernetes.io/managed-by: kubectl
+  annotations:
+    triageagent.dev/virtual-app-group: shop-redis
+    triageagent.dev/tier: "1"
+    triageagent.dev/weight: "4"
+    triageagent.dev/domain: data
+    triageagent.dev/description: Redis for sessions, carts and rate limits
+    hc.growe.dev/team: data
+    hc.growe.dev/calls: ""
+    hc.growe.dev/symptoms: lost sessions, empty carts, OOM evictions
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shop-redis
+      app.kubernetes.io/instance: shop-redis
+  template:
+    metadata:
+      labels: *redis-labels
+    spec:
+      containers:
+        - name: redis
+          image: registry.k8s.io/pause:3.10
+          ports:
+            - name: redis
+              containerPort: 6379
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 16Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop-frontend
+  namespace: shop
+  labels: {app.kubernetes.io/name: shop-frontend, app.kubernetes.io/part-of: shop}
+spec:
+  selector: {app.kubernetes.io/name: shop-frontend, app.kubernetes.io/instance: shop-frontend}
+  ports: [{name: http, port: 80, targetPort: http}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop-api
+  namespace: shop
+  labels: {app.kubernetes.io/name: shop-api, app.kubernetes.io/part-of: shop}
+spec:
+  selector: {app.kubernetes.io/name: shop-api, app.kubernetes.io/instance: shop-api}
+  ports: [{name: http, port: 80, targetPort: http}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop-backend
+  namespace: shop
+  labels: {app.kubernetes.io/name: shop-backend, app.kubernetes.io/part-of: shop}
+spec:
+  selector: {app.kubernetes.io/name: shop-backend, app.kubernetes.io/instance: shop-backend}
+  ports: [{name: grpc, port: 9090, targetPort: grpc}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop-postgres
+  namespace: shop
+  labels: {app.kubernetes.io/name: shop-postgres, app.kubernetes.io/part-of: shop}
+spec:
+  selector: {app.kubernetes.io/name: shop-postgres, app.kubernetes.io/instance: shop-postgres}
+  ports: [{name: postgres, port: 5432, targetPort: postgres}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop-redis
+  namespace: shop
+  labels: {app.kubernetes.io/name: shop-redis, app.kubernetes.io/part-of: shop}
+spec:
+  selector: {app.kubernetes.io/name: shop-redis, app.kubernetes.io/instance: shop-redis}
+  ports: [{name: redis, port: 6379, targetPort: redis}]
